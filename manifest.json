@@ -1,0 +1,51 @@
+{
+  "manifest_version": 3,
+  "name": "GV Live 同传助手 (Google Voice + Gemini)",
+  "version": "1.0.0",
+  "description": "Google Voice 网页实时双向同声传译：对方英语转中文字幕，你讲中文实时翻译成英语语音注入通话麦克风（基于 Gemini Live API）。",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://voice.google.com/*",
+    "https://generativelanguage.googleapis.com/*",
+    "https://aiplatform.googleapis.com/*",
+    "https://us-central1-aiplatform.googleapis.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "GV Live 同传助手"
+  },
+  "options_page": "options.html",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://voice.google.com/*"
+      ],
+      "js": [
+        "audio_utils.js",
+        "page_hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "https://voice.google.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "hud.css"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ]
+}

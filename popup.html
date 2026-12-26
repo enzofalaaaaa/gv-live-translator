@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>GV Live 同传助手</title>
+  <style>
+    body {
+      width: 320px;
+      margin: 0;
+      padding: 14px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: #111827;
+      color: #f3f4f6;
+      font-size: 13px;
+    }
+    h1 {
+      font-size: 15px;
+      margin: 0 0 10px;
+    }
+    label {
+      display: block;
+      margin: 10px 0 4px;
+      color: #cbd5e1;
+      font-size: 12px;
+    }
+    input, select {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 8px;
+      border-radius: 7px;
+      border: 1px solid #374151;
+      background: #1f2937;
+      color: #f9fafb;
+      font-size: 12px;
+    }
+    .row {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    button {
+      flex: 1;
+      border: none;
+      border-radius: 7px;
+      padding: 8px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      background: #2563eb;
+      color: #fff;
+    }
+    button.secondary {
+      background: #374151;
+    }
+    button.green {
+      background: #059669;
+    }
+    #status {
+      margin-top: 8px;
+      font-size: 12px;
+      min-height: 16px;
+      color: #93c5fd;
+    }
+    #status.err { color: #fca5a5; }
+    #status.ok { color: #6ee7b7; }
+  </style>
+</head>
+<body>
+  <h1>GV Live 同传助手</h1>
+  <label for="apiKey">Gemini / Vertex API Key（仅保存在本机）</label>
+  <input id="apiKey" type="password" placeholder="粘贴 AQ... (Vertex) 或 AIza... Key" />
+
+  <label for="model">同传模型</label>
+  <select id="model">
+    <option value="auto">自动匹配（推荐：边听边翻 gemini-4-live-translate）</option>
+    <option value="gemini-4-live-translate">gemini-4-live-translate（实时流式同传·边听边翻）</option>
+    <option value="gemini-3.8-live">gemini-3.8-live（Vertex 对话模式·说完再翻）</option>
+    <option value="gemini-live-2.5-flash-native-audio">gemini-live-2.5-flash-native-audio（Vertex 备用）</option>
+    <option value="gemini-live-1">gemini-live-1（AI Studio 免费/付费）</option>
+  </select>
+
+  <div class="row">
+    <button id="saveBtn" type="button">保存 Key</button>
+    <button id="testBtn" class="secondary" type="button">测试连通</button>
+  </div>
+  <div class="row">
+    <button id="openGvBtn" class="green" type="button">打开 Google Voice</button>
+    <button id="openOptsBtn" class="secondary" type="button">完整设置 / 试麦</button>
+  </div>
+  <div id="status"></div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
