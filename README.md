@@ -49,11 +49,9 @@
 
 | 设置选项 | AI Studio Key (`AIza...`) 实际使用 | Vertex Express Key (`AQ....`) 实际使用 | 特点与限制 |
 | :--- | :--- | :--- | :--- |
-| `auto`（推荐） | `gemini-live-1` | `gemini-4-live-translate`（`global` 端点） | 按通道自动选择默认模型 |
-| `gemini-4-live-translate` | `gemini-4-live-translate` | `gemini-4-live-translate`（`global` 端点） | 启用 `translationConfig`（`targetLanguageCode: zh-Hans / en`）；唯一支持“对方中文语音播报”与音色 `auto` 选项的模型 |
-| `gemini-live-1` | `gemini-live-1` | 回退为 `gemini-4-live-translate` | AI Studio 通道下的 Live 模型；入站仅返回文字 (`TEXT`)，出站返回音频 (`AUDIO`) |
-| `gemini-3.8-live` | `gemini-3.8-live` | `gemini-3.8-live`（默认区域 `us-central1`） | 对话模式 Live 模型，通常在语句停顿后输出完整翻译 |
-| `gemini-live-2.5-flash-native-audio` | 回退为 `gemini-live-1` | `gemini-live-2.5-flash-native-audio`（默认区域 `us-central1`） | 仅在 Vertex Express 通道下直接选用该模型 |
+| `auto`（推荐） | `gemini-4-live-translate` | `gemini-4-live-translate`（`global` 端点） | 专用流式实时同传模型，边听边翻，支持最长 60 分钟通话；出站开启 `echoTargetLanguage: true`，说英文单词/字母/数字也能直接透传给对方 |
+| `gemini-4-live-translate` | `gemini-4-live-translate` | `gemini-4-live-translate`（`global` 端点） | 启用 `translationConfig`（`targetLanguageCode: zh-Hans / en`），支持音色 `auto`（自动复刻原声）与内置客服保真指令 |
+| `gemini-live-1` | `gemini-live-1` | 回退为 `gemini-4-live-translate` | AI Studio 对话式原生音频 Live 模型（支持免费层）；已配置 `AUDIO` 模态 + `outputAudioTranscription`、`NO_INTERRUPTION` 防截断与滑动窗口上下文压缩 |
 
 ### 音色（Voice）支持
 
@@ -134,13 +132,14 @@
 
 ### 2. Google Voice 网页通话实战
 1. 打开 `https://voice.google.com` 并登录可用账号。
-2. 页面右下角会出现 **GV 同传助手** 悬浮窗（支持标题栏拖拽位置、点击 `—` 最小化、点击 `清屏` 清空字幕）。
-3. 拨通电话并捕获到对方音频轨后，悬浮窗会**自动启动同传**（你也可以随时点击 **开始同传** / **停止同传** 手动控制；手动停止后在本次通话结束前不会再次自动拉起）。
+2. 页面右下角会出现 **GV 同传助手** 悬浮窗（支持标题栏拖拽位置、点击 `—` 最小化、点击 `复制记录` 一键复制带时间戳的双语字幕、点击 `清屏` 清空字幕；字幕按说话人交替和停顿自动分气泡，翻看上方编号/金额时不会强制跳回底部）。
+3. 拨通电话并捕获到对方音频轨后，悬浮窗会**自动启动同传**，**挂断通话后约 2.5 秒会自动停止同传**释放连接（你也可以随时点击 **开始同传** / **停止同传** 手动控制；手动停止后在本次通话结束前不会再次自动拉起）。
 4. **三种发声模式随时切换**：
-   - **自动翻译 (`auto`)**：基于本地 RMS 音量门限（阈值 `0.0015`，尾音保持 `2000ms`）自动检测说话并送译，安静环境下使用最省心。
-   - **按住说话 (`ptt`)**：按住悬浮窗的按钮时才采集并发送中文语音，松开立即触发翻译，环境嘈杂时强烈推荐。
-   - **原声直通 (`bypass`)**：暂停向对方发送翻译语音，直接把你麦克风的原声送入通话（适合你自己直接用英语沟通时使用）。
-5. **本机试听英语输出**：勾选后可在耳机里同步听到你发给对方的英语合成语音，用于确认翻译内容是否已发出。
+   - **自动翻译 (`auto`)**：基于本地 RMS 音量门限（阈值 `0.0015`，我方尾音 `850ms` 快速收尾、对方尾音 `1800ms` 防截断，带 `200ms` 前导音频缓冲避免吞掉首字），安静环境下使用最省心；支持你直接说 “Yes / OK” 或拼读字母数字，不会吞音。
+   - **按住说话 (`ptt`)**：按住悬浮窗按钮（已支持指针捕获，鼠标滑出按钮不会意外中断）或**按住键盘空格键**采集中文语音，松开立即触发翻译，环境嘈杂时强烈推荐。
+   - **原声直通 (`bypass`)**：立刻清空待播翻译队列并把你的原声直通送入通话（适合在 IVR 语音菜单或直接用英语沟通时使用）。
+5. **接通人工客服礼貌开场（悬浮窗内置提示）**：悬浮窗会在字幕区上方提醒你——接通人工客服后建议先照着说一句：“您好，我不会说英语，现在正在使用 AI 翻译工具与您交流，可能会有几秒延迟，谢谢您的理解与耐心等候。”这样能避免客服因 1–2 秒翻译延迟误以为掉线，也能让沟通更顺畅。
+6. **本机试听英语输出**：勾选后可在耳机里同步听到你发给对方的英语合成语音，用于确认翻译内容是否已发出。
 
 ---
 
@@ -153,7 +152,8 @@
   - `https://voice.google.com/*`（注入通话页面 HUD 与音频钩子）
   - `https://generativelanguage.googleapis.com/*`（Google AI Studio Live API）
   - `https://aiplatform.googleapis.com/*` 与 `https://us-central1-aiplatform.googleapis.com/*`（Vertex AI Live API 与项目编号探测）
-- **数据存储**：无远程后端，无埋点统计。通话实时转写仅保留在当前页面 DOM 中（上限 40 条），关闭或刷新标签页即清除。
+- **数据存储**：无远程后端，无埋点统计。通话实时转写仅保留在当前页面 DOM 中（上限 60 条，可一键复制留存），关闭或刷新标签页即清除。
+- **敏感信息与合规提示**：按 Google Gemini API 条款，Google AI Studio **免费层** 提交的数据可能被 Google 用于改进产品；拨打银行、运营商客服涉及卡号、SSN、密码等敏感信息时，建议使用 **付费层 API Key 或 Vertex AI**，并遵守当地通话录制/转译知情同意相关法规。
 
 ---
 

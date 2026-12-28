@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS } from "./gemini_protocol.js";
+import { DEFAULT_SETTINGS, SUPPORTED_MODELS } from "./gemini_protocol.js";
 
 const apiKeyEl = document.getElementById("apiKey");
 const toggleKeyBtn = document.getElementById("toggleKeyBtn");
@@ -21,22 +21,29 @@ function showMsg(el, text, kind = "") {
   el.className = `msg ${kind}`.trim();
 }
 
+let loadedApiKey = "";
+
 function getFormValues() {
-  return {
-    apiKey: apiKeyEl.value.trim(),
+  const apiKey = apiKeyEl.value.trim();
+  const values = {
+    apiKey,
     model: modelEl.value,
     voiceName: voiceNameEl.value,
     customGlossary: glossaryEl.value.trim(),
     inboundEnabled: inboundEnabledEl.checked,
     outboundEnabled: outboundEnabledEl.checked,
     playInboundAudio: playInboundAudioEl.checked,
-    vertexProjectId: "",
   };
+  if (apiKey !== loadedApiKey) {
+    values.vertexProjectId = "";
+  }
+  return values;
 }
 
 chrome.storage.local.get(DEFAULT_SETTINGS, (stored) => {
+  loadedApiKey = (stored.apiKey || "").trim();
   apiKeyEl.value = stored.apiKey || "";
-  modelEl.value = stored.model || "auto";
+  modelEl.value = SUPPORTED_MODELS.includes(stored.model) ? stored.model : "auto";
   voiceNameEl.value = stored.voiceName || "Kore";
   glossaryEl.value = stored.customGlossary || "";
   inboundEnabledEl.checked = stored.inboundEnabled !== false;
@@ -53,6 +60,7 @@ toggleKeyBtn.addEventListener("click", () => {
 document.getElementById("saveBtn").addEventListener("click", () => {
   const values = getFormValues();
   chrome.storage.local.set(values, () => {
+    loadedApiKey = values.apiKey;
     showMsg(saveMsgEl, "设置已保存。", "ok");
   });
 });
@@ -60,6 +68,7 @@ document.getElementById("saveBtn").addEventListener("click", () => {
 document.getElementById("testApiBtn").addEventListener("click", () => {
   const values = getFormValues();
   chrome.storage.local.set(values, () => {
+    loadedApiKey = values.apiKey;
     showMsg(saveMsgEl, "正在测试与 Gemini Live API 的连接...");
     chrome.runtime.sendMessage(
       {
@@ -67,6 +76,7 @@ document.getElementById("testApiBtn").addEventListener("click", () => {
         apiKey: values.apiKey,
         model: values.model,
         voiceName: values.voiceName,
+        customGlossary: values.customGlossary,
       },
       (res) => {
         if (chrome.runtime.lastError) {
@@ -81,6 +91,7 @@ document.getElementById("testApiBtn").addEventListener("click", () => {
 
 // Local headset loopback test
 let testPort = null;
+let testKeepaliveTimer = null;
 let audioCtx = null;
 let micStream = null;
 let micSource = null;
@@ -96,6 +107,11 @@ function stopLoopback() {
   loopbackBtn.classList.remove("danger");
   flushBtn.disabled = true;
   micMeterEl.style.width = "0%";
+
+  if (testKeepaliveTimer) {
+    clearInterval(testKeepaliveTimer);
+    testKeepaliveTimer = null;
+  }
 
   for (const s of activeSources) {
     try { s.stop(); } catch {}
@@ -161,6 +177,7 @@ loopbackBtn.addEventListener("click", async () => {
     return;
   }
   await chrome.storage.local.set(values);
+  loadedApiKey = values.apiKey;
 
   try {
     micStream = await navigator.mediaDevices.getUserMedia({
@@ -188,6 +205,8 @@ loopbackBtn.addEventListener("click", async () => {
     if (msg.event === "status") {
       if (msg.status === "connected") {
         showMsg(loopbackStatusEl, "连接就绪！请对着耳机用中文说话。", "ok");
+      } else if (msg.status === "standby") {
+        showMsg(loopbackStatusEl, "通道空闲待机，继续说话将自动恢复。");
       } else if (msg.detail) {
         showMsg(loopbackStatusEl, msg.detail);
       }
@@ -216,6 +235,13 @@ loopbackBtn.addEventListener("click", async () => {
   });
 
   testPort.postMessage({ cmd: "start", inbound: false, outbound: true });
+  testKeepaliveTimer = setInterval(() => {
+    if (testPort) {
+      try {
+        testPort.postMessage({ cmd: "ping" });
+      } catch {}
+    }
+  }, 20000);
 
   micSource = audioCtx.createMediaStreamSource(micStream);
   micProc = audioCtx.createScriptProcessor(2048, 1, 1);

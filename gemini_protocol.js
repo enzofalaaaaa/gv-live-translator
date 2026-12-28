@@ -1,11 +1,11 @@
 export const DEFAULT_SETTINGS = {
   apiKey: "",
-  model: "auto", // "auto" | "gemini-3.8-live" | "gemini-live-1" | "gemini-4-live-translate" | "gemini-live-2.5-flash-native-audio"
+  model: "auto", // "auto" | "gemini-4-live-translate" | "gemini-live-1"
   voiceName: "Kore",
   vertexLocation: "us-central1",
   vertexProjectId: "",
   outboundMode: "auto", // "auto" | "ptt" | "bypass"
-  playInboundAudio: false, // Only applies when using audio-output models
+  playInboundAudio: false,
   customGlossary: "",
   inboundEnabled: true,
   outboundEnabled: true,
@@ -13,10 +13,8 @@ export const DEFAULT_SETTINGS = {
 
 export const SUPPORTED_MODELS = [
   "auto",
-  "gemini-live-1",
   "gemini-4-live-translate",
-  "gemini-3.8-live",
-  "gemini-live-2.5-flash-native-audio",
+  "gemini-live-1",
 ];
 
 export function isVertexExpressKey(apiKey) {
@@ -26,13 +24,11 @@ export function isVertexExpressKey(apiKey) {
 export function resolveEffectiveModel(model, apiKey) {
   const isVertex = isVertexExpressKey(apiKey);
   if (isVertex) {
-    if (model === "gemini-3.8-live") return "gemini-3.8-live";
-    if (model === "gemini-live-2.5-flash-native-audio") return "gemini-live-2.5-flash-native-audio";
     return "gemini-4-live-translate";
   }
-  if (model === "gemini-4-live-translate") return "gemini-4-live-translate";
-  if (model === "gemini-3.8-live") return "gemini-3.8-live";
-  return "gemini-live-1";
+  if (model === "gemini-live-1") return "gemini-live-1";
+  // "auto", "gemini-4-live-translate", and any removed legacy model names route to gemini-4-live-translate
+  return "gemini-4-live-translate";
 }
 
 export function buildWsUrl(apiKey, location = "us-central1", model = "auto") {
@@ -56,26 +52,56 @@ export function extractVertexProjectIdFromText(text) {
   return m ? m[1] : "";
 }
 
-export function buildInterpreterInstruction(direction, customGlossary = "") {
-  const glossaryNote = customGlossary && customGlossary.trim()
-    ? `\nTerminology / glossary hints (follow strictly):\n${customGlossary.trim()}`
-    : "";
+export function buildTranslateInstruction(direction, customGlossary = "") {
+  const glossaryNote =
+    customGlossary && customGlossary.trim()
+      ? `\nFollow this terminology glossary strictly:\n${customGlossary.trim()}`
+      : "";
 
   if (direction === "inbound") {
     return (
-      "You are a silent real-time English-to-Simplified-Chinese phone call interpreter. " +
-      "Listen to the caller's English speech and output ONLY the concise, natural Simplified Chinese translation. " +
-      "If the audio is silence, static, hold music, or unintelligible noise, output nothing at all. " +
-      "Do not answer questions, do not converse with the speaker, do not add prefixes like 'Translation:', and do not explain." +
+      "You are translating a live customer service phone call (telecom, banking, or account support) into natural Simplified Chinese. " +
+      "Translate accurately and completely without omitting details. " +
+      "Preserve all numbers, dollar amounts, dates, confirmation codes, account numbers, names, and spelled-out letters accurately. " +
+      "Keep brand names, product names, and spelled-out letters or codes intact." +
       glossaryNote
     );
   }
 
   return (
-    "You are a real-time Simplified-Chinese-to-English phone call voice interpreter. " +
-    "Immediately translate every spoken Chinese phrase from the user into natural, clear, conversational American English speech, preserving first-person point of view. " +
+    "You are translating a caller's speech on a live customer service phone call into clear, polite, natural American English in first-person point of view. " +
+    "Translate accurately and completely without omitting details. " +
+    "Preserve all numbers, dollar amounts, dates, confirmation codes, names, and spelled-out letters accurately; " +
+    "read account numbers, phone numbers, and verification codes clearly digit by digit. " +
+    "Keep brand names and product names intact." +
+    glossaryNote
+  );
+}
+
+export function buildInterpreterInstruction(direction, customGlossary = "") {
+  const glossaryNote =
+    customGlossary && customGlossary.trim()
+      ? `\nTerminology / glossary hints (follow strictly):\n${customGlossary.trim()}`
+      : "";
+
+  if (direction === "inbound") {
+    return (
+      "You are a real-time English-to-Simplified-Chinese phone call interpreter for customer service calls (telecom, banking, and support). " +
+      "Listen to the caller's English speech and output ONLY the accurate, complete, natural Simplified Chinese translation without omitting any details. " +
+      "Preserve all numbers, dollar amounts, dates, confirmation codes, account numbers, names, and spelled-out letters accurately. " +
+      "If the audio is silence, static, hold music, or unintelligible noise, remain completely silent and output nothing. " +
+      "Never answer questions, never converse with the speaker, never add prefixes like 'Translation:', and never explain." +
+      glossaryNote
+    );
+  }
+
+  return (
+    "You are a real-time Simplified-Chinese-to-English phone call voice interpreter for customer service calls (telecom, banking, and support). " +
+    "Immediately translate every spoken Chinese phrase from the user into clear, polite, natural American English speech in first-person point of view without omitting any details. " +
+    "If the user speaks English words, letters, or numbers directly (such as 'Yes', 'OK', names, emails, or codes), repeat them clearly in English. " +
+    "Preserve all numbers, dollar amounts, dates, confirmation codes, and spelled-out letters accurately; read account numbers, phone numbers, and verification codes clearly digit by digit. " +
     "If the audio is silence or background noise, remain completely silent. " +
-    "Speak ONLY the English translation for the caller to hear. Never reply to the user, never explain, and never speak Chinese." +
+    "Speak ONLY the English translation for the customer service agent to hear. Never answer the user's questions, never act as a conversational assistant, never explain, and never speak Chinese." +
     glossaryNote
   );
 }
@@ -97,69 +123,38 @@ export function buildSetupMessage({
       throw new Error("未能获取 Vertex AI 项目编号，请点击“测试连通”自动探测。");
     }
     const VERTEX_VOICES = new Set(["Kore", "Aoede", "Puck", "Charon"]);
-    if (selectedModel === "gemini-4-live-translate") {
-      const targetLanguageCode = direction === "inbound" ? "zh-Hans" : "en";
-      const generationConfig = {
-        responseModalities: ["AUDIO"],
-        translationConfig: {
-          targetLanguageCode,
-          echoTargetLanguage: false,
+    const targetLanguageCode = direction === "inbound" ? "zh-Hans" : "en";
+    const generationConfig = {
+      responseModalities: ["AUDIO"],
+      translationConfig: {
+        targetLanguageCode,
+        // Outbound mic is muted in auto/ptt mode, so echo English words/letters/digits spoken by the user.
+        // Inbound caller audio is already heard directly, so disable echo to avoid noise/music artifacts.
+        echoTargetLanguage: direction === "outbound",
+      },
+    };
+    if (direction === "outbound" && voiceName && voiceName !== "auto") {
+      generationConfig.speechConfig = {
+        voiceConfig: {
+          prebuiltVoiceConfig: {
+            voiceName: VERTEX_VOICES.has(voiceName) ? voiceName : "Kore",
+          },
         },
       };
-      if (direction === "outbound" && voiceName !== "auto") {
-        generationConfig.speechConfig = {
-          voiceConfig: {
-            prebuiltVoiceConfig: {
-              voiceName: VERTEX_VOICES.has(voiceName) ? voiceName : "Kore",
-            },
-          },
-        };
-      }
-      const setup = {
+    }
+    return {
+      setup: {
         model: `projects/${vertexProjectId}/locations/global/publishers/google/models/gemini-4-live-translate`,
         inputAudioTranscription: {},
         outputAudioTranscription: {},
         generationConfig,
-      };
-      if (customGlossary && customGlossary.trim()) {
-        setup.systemInstruction = {
-          parts: [
-            {
-              text:
-                direction === "inbound"
-                  ? `Translate spoken English into natural Simplified Chinese. Follow this glossary:\n${customGlossary.trim()}`
-                  : `Translate spoken Chinese into natural American English. Follow this glossary:\n${customGlossary.trim()}`,
-            },
-          ],
-        };
-      }
-      return { setup };
-    }
-
-    const loc = String(vertexLocation || "us-central1").trim();
-    const chosenVoice = VERTEX_VOICES.has(voiceName) ? voiceName : "Kore";
-    return {
-      setup: {
-        model: `projects/${vertexProjectId}/locations/${loc}/publishers/google/models/${selectedModel}`,
-        generationConfig: {
-          responseModalities: ["AUDIO"],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: {
-                voiceName: chosenVoice,
-              },
-            },
-          },
-        },
         systemInstruction: {
           parts: [
             {
-              text: buildInterpreterInstruction(direction, customGlossary),
+              text: buildTranslateInstruction(direction, customGlossary),
             },
           ],
         },
-        inputAudioTranscription: {},
-        outputAudioTranscription: {},
       },
     };
   }
@@ -170,7 +165,7 @@ export function buildSetupMessage({
       responseModalities: ["AUDIO"],
       translationConfig: {
         targetLanguageCode,
-        echoTargetLanguage: false,
+        echoTargetLanguage: direction === "outbound",
       },
     };
     if (direction === "outbound" && voiceName && voiceName !== "auto") {
@@ -183,62 +178,61 @@ export function buildSetupMessage({
       };
     }
 
-    const setup = {
-      model: `models/${selectedModel}`,
-      inputAudioTranscription: {},
-      outputAudioTranscription: {},
-      generationConfig,
+    return {
+      setup: {
+        model: `models/${selectedModel}`,
+        inputAudioTranscription: {},
+        outputAudioTranscription: {},
+        generationConfig,
+        systemInstruction: {
+          parts: [
+            {
+              text: buildTranslateInstruction(direction, customGlossary),
+            },
+          ],
+        },
+      },
     };
-
-    if (customGlossary && customGlossary.trim()) {
-      setup.systemInstruction = {
-        parts: [
-          {
-            text:
-              direction === "inbound"
-                ? `Translate spoken English into natural Simplified Chinese. Follow this glossary:\n${customGlossary.trim()}`
-                : `Translate spoken Chinese into natural American English. Follow this glossary:\n${customGlossary.trim()}`,
-          },
-        ],
-      };
-    }
-    return { setup };
   }
 
-  const generationConfig =
-    direction === "inbound"
-      ? {
-          responseModalities: ["TEXT"],
-        }
-      : {
-          responseModalities: ["AUDIO"],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: {
-                voiceName: voiceName && voiceName !== "auto" ? voiceName : "Kore",
-              },
-            },
-          },
-        };
-
-  const setup = {
-    model: `models/${selectedModel}`,
-    generationConfig,
-    systemInstruction: {
-      parts: [
-        {
-          text: buildInterpreterInstruction(direction, customGlossary),
+  // Native audio conversational model (gemini-live-1):
+  // - Must use responseModalities: ["AUDIO"] for both directions (TEXT-only is rejected by native audio models);
+  //   inbound subtitles come from outputAudioTranscription.
+  // - Use NO_INTERRUPTION so follow-up speech does not cut off translated output mid-sentence.
+  // - Enable slidingWindow context compression to avoid the ~15-minute audio session cap on long hold queues.
+  const chosenVoice = voiceName && voiceName !== "auto" ? voiceName : "Kore";
+  const generationConfig = {
+    responseModalities: ["AUDIO"],
+    speechConfig: {
+      voiceConfig: {
+        prebuiltVoiceConfig: {
+          voiceName: chosenVoice,
         },
-      ],
+      },
     },
-    inputAudioTranscription: {},
   };
 
-  if (direction === "outbound") {
-    setup.outputAudioTranscription = {};
-  }
-
-  return { setup };
+  return {
+    setup: {
+      model: `models/${selectedModel}`,
+      generationConfig,
+      systemInstruction: {
+        parts: [
+          {
+            text: buildInterpreterInstruction(direction, customGlossary),
+          },
+        ],
+      },
+      realtimeInputConfig: {
+        activityHandling: "NO_INTERRUPTION",
+      },
+      contextWindowCompression: {
+        slidingWindow: {},
+      },
+      inputAudioTranscription: {},
+      outputAudioTranscription: {},
+    },
+  };
 }
 
 export function buildAudioInputMessage(base64Pcm16k) {

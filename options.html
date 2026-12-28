@@ -103,6 +103,16 @@
       font-size: 13px;
       white-space: pre-wrap;
     }
+    .notice {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fde68a;
+      font-size: 12px;
+      line-height: 1.55;
+    }
     .meter-track {
       height: 7px;
       background: #334155;
@@ -136,10 +146,8 @@
         <label for="model">同传模型</label>
         <select id="model">
           <option value="auto">自动匹配（推荐：边听边翻 gemini-4-live-translate）</option>
-          <option value="gemini-4-live-translate">gemini-4-live-translate（实时流式同传·边听边翻）</option>
-          <option value="gemini-3.8-live">gemini-3.8-live（Vertex 对话模式·说完再翻）</option>
-          <option value="gemini-live-2.5-flash-native-audio">gemini-live-2.5-flash-native-audio（Vertex 备用）</option>
-          <option value="gemini-live-1">gemini-live-1（AI Studio 免费/付费）</option>
+          <option value="gemini-4-live-translate">gemini-4-live-translate（实时流式同传·边听边翻，支持 60 分钟）</option>
+          <option value="gemini-live-1">gemini-live-1（AI Studio 对话式 Live，支持免费层，说完再翻）</option>
         </select>
       </div>
       <div>
@@ -161,7 +169,7 @@
     <div class="check-row">
       <label><input id="inboundEnabled" type="checkbox" checked /> 开启“对方英语 → 中文字幕”</label>
       <label><input id="outboundEnabled" type="checkbox" checked /> 开启“我方中文 → 英语语音”</label>
-      <label><input id="playInboundAudio" type="checkbox" /> 对方中文语音播报（仅 gemini-4-live-translate 生效）</label>
+      <label><input id="playInboundAudio" type="checkbox" /> 对方中文语音播报（可选；不勾选则仅显示中文字幕）</label>
     </div>
 
     <div class="btn-row">
@@ -169,6 +177,9 @@
       <button id="testApiBtn" class="secondary" type="button">测试 API 连通性</button>
     </div>
     <div id="saveMsg" class="msg"></div>
+    <div class="notice">
+      <strong>隐私与客服通话提示：</strong>按 Google Gemini API 服务条款，Google AI Studio 免费层提交的音频内容可能被用于改进产品。涉及银行卡号、SSN、账户密码等敏感信息时，强烈建议使用<strong>付费层 API Key 或 Vertex AI</strong>，并遵守当地关于通话录制/实时转译的双方知情同意规定。
+    </div>
   </div>
 
   <div class="card">

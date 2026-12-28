@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "GV Live 同传助手 (Google Voice + Gemini)",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Google Voice 网页实时双向同声传译：对方英语转中文字幕，你讲中文实时翻译成英语语音注入通话麦克风（基于 Gemini Live API）。",
   "permissions": [
     "storage"

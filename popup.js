@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS } from "./gemini_protocol.js";
+import { DEFAULT_SETTINGS, SUPPORTED_MODELS } from "./gemini_protocol.js";
 
 const apiKeyEl = document.getElementById("apiKey");
 const modelEl = document.getElementById("model");
@@ -9,9 +9,12 @@ function setStatus(text, kind = "") {
   statusEl.className = kind;
 }
 
+let loadedApiKey = "";
+
 chrome.storage.local.get(DEFAULT_SETTINGS, (stored) => {
+  loadedApiKey = (stored.apiKey || "").trim();
   apiKeyEl.value = stored.apiKey || "";
-  modelEl.value = stored.model || "auto";
+  modelEl.value = SUPPORTED_MODELS.includes(stored.model) ? stored.model : "auto";
   if (stored.apiKey) {
     setStatus("已配置 API Key（保存在本机）。", "ok");
   } else {
@@ -22,7 +25,12 @@ chrome.storage.local.get(DEFAULT_SETTINGS, (stored) => {
 document.getElementById("saveBtn").addEventListener("click", () => {
   const apiKey = apiKeyEl.value.trim();
   const model = modelEl.value;
-  chrome.storage.local.set({ apiKey, model, vertexProjectId: "" }, () => {
+  const payload = { apiKey, model };
+  if (apiKey !== loadedApiKey) {
+    payload.vertexProjectId = "";
+  }
+  chrome.storage.local.set(payload, () => {
+    loadedApiKey = apiKey;
     setStatus(apiKey ? "已保存 API Key 和模型设置。" : "已清空 API Key。", apiKey ? "ok" : "");
   });
 });

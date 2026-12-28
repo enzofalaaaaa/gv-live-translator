@@ -3,7 +3,7 @@
   right: 18px;
   bottom: 18px;
   width: 390px;
-  max-height: 560px;
+  max-height: 620px;
   z-index: 2147483640;
   background: rgba(18, 22, 31, 0.96);
   color: #f3f5f8;
@@ -53,6 +53,11 @@
 .gv-dot.connected {
   background: #22c55e;
   box-shadow: 0 0 8px rgba(34, 197, 94, 0.7);
+}
+
+.gv-dot.standby {
+  background: #38bdf8;
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.55);
 }
 
 .gv-dot.connecting {
@@ -217,10 +222,49 @@
   cursor: pointer;
 }
 
+.gv-sub-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .gv-status-note {
   font-size: 11px;
   color: #fbbf24;
   min-height: 14px;
+}
+
+.gv-call-tip {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  color: #e0f2fe;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.gv-call-tip-text strong {
+  color: #7dd3fc;
+}
+
+.gv-tip-close {
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.gv-tip-close:hover {
+  color: #f8fafc;
 }
 
 .gv-transcript-box {
@@ -252,10 +296,19 @@
 }
 
 .gv-msg-role {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   font-size: 11px;
   font-weight: 600;
   opacity: 0.85;
   margin-bottom: 2px;
+}
+
+.gv-msg-time {
+  font-size: 10px;
+  font-weight: 400;
+  color: #94a3b8;
 }
 
 .gv-msg-src {

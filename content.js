@@ -5,9 +5,14 @@
   const RELAY_SOURCE = "__gv_hud_relay__";
   const CTRL_RELAY = "__gv_ctrl_relay__";
   const IS_TOP = window === window.top;
+  const TARGET_ORIGIN = window.location.origin;
+  const HANGUP_AUTO_STOP_DELAY_MS = 2500;
+  const BUBBLE_PAUSE_SPLIT_MS = 4000;
+  const BUBBLE_SOFT_CHAR_LIMIT = 180;
 
   let port = null;
   let isActive = false;
+  let keepaliveTimer = null;
   let settings = {
     outboundMode: "auto",
     inboundEnabled: true,
@@ -17,7 +22,28 @@
   };
 
   function postToPage(type, data = {}) {
-    window.postMessage({ channel: CHANNEL, from: "bridge", type, ...data }, "*");
+    window.postMessage({ channel: CHANNEL, from: "bridge", type, ...data }, TARGET_ORIGIN);
+  }
+
+  function startKeepalive() {
+    if (!IS_TOP) return;
+    stopKeepalive();
+    keepaliveTimer = setInterval(() => {
+      if (isActive && port) {
+        try {
+          port.postMessage({ cmd: "ping" });
+        } catch {
+          // Ignore; onDisconnect will clean up
+        }
+      }
+    }, 20000);
+  }
+
+  function stopKeepalive() {
+    if (keepaliveTimer) {
+      clearInterval(keepaliveTimer);
+      keepaliveTimer = null;
+    }
   }
 
   function broadcastControlToFrames(msg) {
@@ -49,11 +75,11 @@
           for (const chunk of msg.audioChunks) {
             postToPage("playTts", {
               data: chunk.data,
-              localMonitor: settings.localMonitor,
+              localMonitor: IS_TOP && settings.localMonitor,
             });
           }
         }
-        if (msg.direction === "inbound" && settings.playInboundAudio && Array.isArray(msg.audioChunks)) {
+        if (IS_TOP && msg.direction === "inbound" && settings.playInboundAudio && Array.isArray(msg.audioChunks)) {
           for (const chunk of msg.audioChunks) {
             postToPage("playInboundMonitor", { data: chunk.data });
           }
@@ -61,19 +87,35 @@
         if (msg.direction === "outbound" && msg.interrupted) {
           postToPage("interruptTts");
         }
+        if (IS_TOP && msg.direction === "inbound" && msg.interrupted) {
+          postToPage("interruptInbound");
+        }
       }
-      relayToTop({ kind: "bg", msg });
+      if (IS_TOP) {
+        handleHudEvent({ kind: "bg", msg });
+      }
     });
 
     port.onDisconnect.addListener(() => {
       port = null;
       if (isActive) {
         isActive = false;
+        stopKeepalive();
+        clearHangupStopTimer();
+        hadRemoteTrackInSession = false;
+        resetPttUi();
         postToPage("setState", { active: false });
-        relayToTop({
-          kind: "statusNote",
-          text: "后台连接已断开，请重新点击开始同传。",
-        });
+        if (IS_TOP) {
+          broadcastControlToFrames({ type: "setState", active: false });
+          statusMap.inbound = "idle";
+          statusMap.outbound = "idle";
+          updateHudButtons();
+          updateConnectionDot();
+          handleHudEvent({
+            kind: "statusNote",
+            text: "后台连接已断开，请重新点击开始同传。",
+          });
+        }
       }
     });
 
@@ -82,7 +124,13 @@
 
   // Receive audio chunks and hook events from page_hook.js in this frame
   window.addEventListener("message", (event) => {
-    if (event.source !== window || !event.data || event.data.channel !== CHANNEL || event.data.from !== "page") {
+    if (
+      event.source !== window ||
+      event.origin !== TARGET_ORIGIN ||
+      !event.data ||
+      event.data.channel !== CHANNEL ||
+      event.data.from !== "page"
+    ) {
       return;
     }
     const msg = event.data;
@@ -114,7 +162,11 @@
   // Top frame UI + cross-frame relay
   let ui = null;
   let manualStopForCall = false;
+  let hadRemoteTrackInSession = false;
+  let hangupStopTimer = null;
   let emptyHintEl = null;
+  let pttPressed = false;
+  let pttPressedByKey = false;
   const activeRows = {
     inbound: null,
     outbound: null,
@@ -124,7 +176,31 @@
     outbound: "idle",
   };
 
+  function clearHangupStopTimer() {
+    if (hangupStopTimer) {
+      clearTimeout(hangupStopTimer);
+      hangupStopTimer = null;
+    }
+  }
+
+  function resetPttUi() {
+    pttPressed = false;
+    pttPressedByKey = false;
+    if (ui?.pttBtn) {
+      ui.pttBtn.classList.remove("pressed");
+      ui.pttBtn.textContent = "按住这里或按住空格键说中文（松开发送英语）";
+    }
+  }
+
+  function isEditableElement(el) {
+    if (!el) return false;
+    const tag = el.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    return Boolean(el.isContentEditable);
+  }
+
   function startTranslation() {
+    clearHangupStopTimer();
     chrome.storage.local.get(
       {
         apiKey: "",
@@ -151,6 +227,7 @@
           inbound: settings.inboundEnabled,
           outbound: settings.outboundEnabled,
         });
+        startKeepalive();
 
         syncPageState();
         updateHudButtons();
@@ -160,13 +237,17 @@
   }
 
   function stopTranslation(manual = true) {
+    clearHangupStopTimer();
     if (manual) manualStopForCall = true;
     isActive = false;
+    hadRemoteTrackInSession = false;
+    stopKeepalive();
+    resetPttUi();
     if (port) {
       port.postMessage({ cmd: "stop" });
     }
     postToPage("setState", { active: false });
-    broadcastControlToFrames({ type: "setState", active: false, settings });
+    broadcastControlToFrames({ type: "setState", active: false });
     statusMap.inbound = "idle";
     statusMap.outbound = "idle";
     updateHudButtons();
@@ -197,12 +278,15 @@
     if (states.includes("error")) {
       ui.dotEl.classList.add("error");
       ui.titleTextEl.textContent = "GV 同传 · 出错";
-    } else if (states.includes("connected")) {
-      ui.dotEl.classList.add("connected");
-      ui.titleTextEl.textContent = "GV 同传 · 运行中";
     } else if (states.includes("connecting") || states.includes("reconnecting")) {
       ui.dotEl.classList.add("connecting");
       ui.titleTextEl.textContent = "GV 同传 · 连接中";
+    } else if (states.includes("connected")) {
+      ui.dotEl.classList.add("connected");
+      ui.titleTextEl.textContent = "GV 同传 · 运行中";
+    } else if (states.includes("standby")) {
+      ui.dotEl.classList.add("standby");
+      ui.titleTextEl.textContent = "GV 同传 · 待机中";
     } else {
       ui.titleTextEl.textContent = "GV 同传助手";
     }
@@ -218,14 +302,46 @@
     ui.pttBtn.style.display = settings.outboundMode === "ptt" ? "block" : "none";
   }
 
+  function formatTime(ts) {
+    const d = new Date(ts);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  function isTranscriptNearBottom() {
+    if (!ui?.transcriptBox) return true;
+    const box = ui.transcriptBox;
+    return box.scrollHeight - box.scrollTop - box.clientHeight < 48;
+  }
+
   function getOrCreateTranscriptRow(direction) {
-    if (activeRows[direction]) return activeRows[direction];
+    const now = Date.now();
+    const existing = activeRows[direction];
+    if (existing) {
+      const pausedLong = now - existing.updatedAt >= BUBBLE_PAUSE_SPLIT_MS;
+      const reachedSoftLimit =
+        existing.dstText.length >= BUBBLE_SOFT_CHAR_LIMIT &&
+        /[。！？.!?\n]\s*$/.test(existing.dstText);
+      if (!pausedLong && !reachedSoftLimit) {
+        existing.updatedAt = now;
+        return existing;
+      }
+      activeRows[direction] = null;
+    }
+
+    const nearBottom = isTranscriptNearBottom();
     const row = document.createElement("div");
     row.className = `gv-msg ${direction}`;
 
     const roleEl = document.createElement("div");
     roleEl.className = "gv-msg-role";
-    roleEl.textContent = direction === "inbound" ? "对方 (EN → 中文)" : "我方 (中文 → EN)";
+    const roleLabel = document.createElement("span");
+    roleLabel.textContent = direction === "inbound" ? "对方 (EN → 中文)" : "我方 (中文 → EN)";
+    const timeEl = document.createElement("span");
+    timeEl.className = "gv-msg-time";
+    timeEl.textContent = formatTime(now);
+    roleEl.appendChild(roleLabel);
+    roleEl.appendChild(timeEl);
 
     const srcEl = document.createElement("div");
     srcEl.className = "gv-msg-src";
@@ -242,13 +358,15 @@
         emptyHintEl.remove();
       }
       ui.transcriptBox.appendChild(row);
-      while (ui.transcriptBox.children.length > 40) {
+      while (ui.transcriptBox.children.length > 60) {
         ui.transcriptBox.removeChild(ui.transcriptBox.firstChild);
       }
-      ui.transcriptBox.scrollTop = ui.transcriptBox.scrollHeight;
+      if (nearBottom) {
+        ui.transcriptBox.scrollTop = ui.transcriptBox.scrollHeight;
+      }
     }
 
-    const entry = { row, srcEl, dstEl, srcText: "", dstText: "" };
+    const entry = { row, srcEl, dstEl, srcText: "", dstText: "", updatedAt: now };
     activeRows[direction] = entry;
     return entry;
   }
@@ -258,6 +376,13 @@
     const hasOutput = Boolean(msg.outputText || msg.modelText);
 
     if (hasInput || hasOutput) {
+      // Split bubbles chronologically when speakers alternate so replies line up cleanly
+      const otherDir = direction === "inbound" ? "outbound" : "inbound";
+      if (activeRows[otherDir] && (activeRows[otherDir].srcText || activeRows[otherDir].dstText)) {
+        activeRows[otherDir] = null;
+      }
+
+      const nearBottom = isTranscriptNearBottom();
       const entry = getOrCreateTranscriptRow(direction);
       if (msg.inputText) {
         entry.srcText += msg.inputText;
@@ -268,7 +393,8 @@
         entry.dstText += dstDelta;
         entry.dstEl.textContent = entry.dstText;
       }
-      if (ui?.transcriptBox) {
+      entry.updatedAt = Date.now();
+      if (nearBottom && ui?.transcriptBox) {
         ui.transcriptBox.scrollTop = ui.transcriptBox.scrollHeight;
       }
     }
@@ -297,13 +423,31 @@
         ui.remoteMeter.style.width = `${pct}%`;
       } else if (m.type === "micHookState") {
         ui.micBadge.textContent = m.hooked ? "已接管" : "等待通话";
+        if (m.hooked && isActive) {
+          syncPageState();
+        }
       } else if (m.type === "remoteTrackState") {
         ui.remoteBadge.textContent = m.active ? "已捕获" : "等待通话";
-        if (m.active && !isActive && !manualStopForCall) {
-          startTranslation();
-        }
-        if (!m.active) {
+        if (m.active) {
+          clearHangupStopTimer();
+          hadRemoteTrackInSession = true;
+          if (!isActive && !manualStopForCall) {
+            startTranslation();
+          } else if (isActive) {
+            syncPageState();
+          }
+        } else {
           manualStopForCall = false;
+          if (isActive && hadRemoteTrackInSession) {
+            clearHangupStopTimer();
+            hangupStopTimer = setTimeout(() => {
+              hangupStopTimer = null;
+              if (isActive) {
+                stopTranslation(false);
+                setStatusNote("通话已结束，已自动停止同传。");
+              }
+            }, HANGUP_AUTO_STOP_DELAY_MS);
+          }
         }
       } else if (m.type === "hookWarning") {
         setStatusNote(m.message);
@@ -318,7 +462,11 @@
           statusMap[m.direction] = m.status;
         }
         updateConnectionDot();
-        if (m.detail) setStatusNote(m.detail);
+        if (m.detail) {
+          setStatusNote(m.detail);
+        } else if (m.status === "connected" && statusMap.inbound !== "error" && statusMap.outbound !== "error") {
+          setStatusNote("");
+        }
       } else if (m.event === "error") {
         if (m.direction === "inbound" || m.direction === "outbound") {
           statusMap[m.direction] = "error";
@@ -357,7 +505,7 @@
           <button class="gv-mode-btn" data-mode="bypass" type="button">原声直通</button>
         </div>
         <button class="gv-ptt-btn" id="gv-ptt-btn" type="button" style="display:none">
-          按住这里说中文（松开发送英语）
+          按住这里或按住空格键说中文（松开发送英语）
         </button>
         <div class="gv-meters">
           <div class="gv-meter-card">
@@ -377,11 +525,20 @@
         </div>
         <div class="gv-sub-options">
           <label><input type="checkbox" id="gv-local-monitor" /> 本机试听英语输出</label>
-          <button class="gv-icon-btn" id="gv-clear-log" type="button">清屏</button>
+          <div class="gv-sub-actions">
+            <button class="gv-icon-btn" id="gv-copy-log" type="button">复制记录</button>
+            <button class="gv-icon-btn" id="gv-clear-log" type="button">清屏</button>
+          </div>
         </div>
         <div class="gv-status-note" id="gv-status-note"></div>
+        <div class="gv-call-tip" id="gv-call-tip">
+          <div class="gv-call-tip-text">
+            <strong>💡 接通人工客服建议开场白：</strong>“您好，我不会说英语，现在正在使用 AI 翻译工具与您交流，可能会有几秒延迟，谢谢您的理解与耐心等候。”
+          </div>
+          <button class="gv-tip-close" id="gv-tip-close" type="button" title="本次隐藏提示">×</button>
+        </div>
         <div class="gv-transcript-box" id="gv-transcript-box">
-          <div class="gv-msg-src" id="gv-empty-hint" style="padding: 8px;">提示：拨通后会自动启动同传；也可随时点上方“开始同传”或“停止同传”。</div>
+          <div class="gv-msg-src" id="gv-empty-hint" style="padding: 8px;">提示：拨通后自动启动同传，挂断后自动停止；也可随时点上方按钮手动控制。</div>
         </div>
       </div>
     `;
@@ -413,6 +570,33 @@
       root.classList.toggle("minimized");
     });
 
+    const callTipEl = root.querySelector("#gv-call-tip");
+    root.querySelector("#gv-tip-close").addEventListener("click", () => {
+      if (callTipEl) callTipEl.style.display = "none";
+    });
+
+    root.querySelector("#gv-copy-log").addEventListener("click", async () => {
+      const rows = Array.from(ui.transcriptBox.querySelectorAll(".gv-msg"));
+      if (rows.length === 0) {
+        setStatusNote("暂无字幕记录可复制。");
+        return;
+      }
+      const lines = rows.map((row) => {
+        const role = row.querySelector(".gv-msg-role span:first-child")?.textContent || "";
+        const time = row.querySelector(".gv-msg-time")?.textContent || "";
+        const src = row.querySelector(".gv-msg-src")?.textContent?.trim() || "";
+        const dst = row.querySelector(".gv-msg-dst")?.textContent?.trim() || "";
+        const head = time ? `[${time}] ${role}` : role;
+        return [head, src ? `原文: ${src}` : "", dst ? `译文: ${dst}` : ""].filter(Boolean).join("\n");
+      });
+      try {
+        await navigator.clipboard.writeText(lines.join("\n\n"));
+        setStatusNote(`已复制 ${rows.length} 条通话字幕记录到剪贴板。`);
+      } catch {
+        setStatusNote("复制失败（请确认页面处于聚焦状态）。");
+      }
+    });
+
     root.querySelector("#gv-clear-log").addEventListener("click", () => {
       ui.transcriptBox.innerHTML = "";
       activeRows.inbound = null;
@@ -420,12 +604,34 @@
     });
 
     ui.toggleBtn.addEventListener("click", () => {
-      if (isActive) stopTranslation();
+      if (isActive) stopTranslation(true);
       else startTranslation();
     });
 
+    const pressPtt = () => {
+      if (!isActive || settings.outboundMode !== "ptt" || pttPressed) return;
+      pttPressed = true;
+      ui.pttBtn.classList.add("pressed");
+      ui.pttBtn.textContent = "正在听中文… 松开立刻翻译成英语";
+      postToPage("setPtt", { pressed: true });
+      broadcastControlToFrames({ type: "setPtt", pressed: true });
+    };
+
+    const releasePtt = () => {
+      if (!pttPressed) {
+        resetPttUi();
+        return;
+      }
+      resetPttUi();
+      postToPage("setPtt", { pressed: false });
+      broadcastControlToFrames({ type: "setPtt", pressed: false });
+    };
+
     ui.modeBtns.forEach((btn) => {
       btn.addEventListener("click", () => {
+        if (pttPressed) {
+          releasePtt();
+        }
         settings.outboundMode = btn.dataset.mode;
         chrome.storage.local.set({ outboundMode: settings.outboundMode });
         syncPageState();
@@ -433,25 +639,50 @@
       });
     });
 
-    const pressPtt = () => {
-      if (!isActive) return;
-      ui.pttBtn.classList.add("pressed");
-      ui.pttBtn.textContent = "正在听中文… 松开立刻翻译成英语";
-      postToPage("setPtt", { pressed: true });
-      broadcastControlToFrames({ type: "setPtt", pressed: true });
-    };
-    const releasePtt = () => {
-      ui.pttBtn.classList.remove("pressed");
-      ui.pttBtn.textContent = "按住这里说中文（松开发送英语）";
-      postToPage("setPtt", { pressed: false });
-      broadcastControlToFrames({ type: "setPtt", pressed: false });
-    };
-
-    ui.pttBtn.addEventListener("pointerdown", pressPtt);
+    ui.pttBtn.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      try {
+        ui.pttBtn.setPointerCapture(ev.pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable
+      }
+      pressPtt();
+    });
     ui.pttBtn.addEventListener("pointerup", releasePtt);
     ui.pttBtn.addEventListener("pointercancel", releasePtt);
-    ui.pttBtn.addEventListener("pointerleave", () => {
-      if (ui.pttBtn.classList.contains("pressed")) releasePtt();
+    ui.pttBtn.addEventListener("lostpointercapture", releasePtt);
+
+    // Spacebar hold-to-talk hotkey in PTT mode (ignored when typing in inputs or dialpad fields)
+    window.addEventListener("keydown", (ev) => {
+      if (
+        ev.code !== "Space" ||
+        ev.repeat ||
+        ev.ctrlKey ||
+        ev.metaKey ||
+        ev.altKey ||
+        !isActive ||
+        settings.outboundMode !== "ptt"
+      ) {
+        return;
+      }
+      if (isEditableElement(document.activeElement)) return;
+      ev.preventDefault();
+      pttPressedByKey = true;
+      pressPtt();
+    });
+
+    window.addEventListener("keyup", (ev) => {
+      if (ev.code === "Space" && pttPressedByKey) {
+        ev.preventDefault();
+        pttPressedByKey = false;
+        releasePtt();
+      }
+    });
+
+    window.addEventListener("blur", () => {
+      if (pttPressed || pttPressedByKey) {
+        releasePtt();
+      }
     });
 
     ui.localMonitorEl.addEventListener("change", () => {
